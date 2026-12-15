@@ -454,6 +454,9 @@ public final class ApplicationLogic {
             throw new IllegalArgumentException("This room name is already in use.");
         }
         TreatmentRoom room = new TreatmentRoom(key, name.trim(), status, !available);
+        if (!room.available() && pendingAppointments().stream().anyMatch(item -> item.roomId() == key)) {
+            throw new IllegalArgumentException("This room has active bookings. Reschedule or cancel them before closing it.");
+        }
         commit(next -> saveRecord(next.rooms, key, TreatmentRoom::id, room));
     }
 
@@ -468,7 +471,10 @@ public final class ApplicationLogic {
             throw new IllegalArgumentException("This slot overlaps another availability entry for the doctor.");
         }
         DoctorSlot slot = new DoctorSlot(key, doctorId, date, start, end, available);
-        commit(next -> saveRecord(next.slots, key, DoctorSlot::id, slot));
+        commit(next -> {
+            saveRecord(next.slots, key, DoctorSlot::id, slot);
+            checkAvailabilityChange(next.slots);
+        });
     }
 
     public void saveMedicine(Integer id, String name, int stock, BigDecimal unitPrice) throws IOException {
@@ -493,7 +499,10 @@ public final class ApplicationLogic {
 
     public void deleteDoctorSlot(int id) throws IOException {
         require(Role.ADMINISTRATOR, Role.RECEPTIONIST);
-        commit(next -> next.slots.removeIf(item -> item.id() == id));
+        commit(next -> {
+            next.slots.removeIf(item -> item.id() == id);
+            checkAvailabilityChange(next.slots);
+        });
     }
 
     public void deleteRoom(int id) throws IOException {
@@ -595,15 +604,25 @@ public final class ApplicationLogic {
         Appointment current = appointment(id);
         if (role == Role.DOCTOR) {
             requireAssignedDoctor(current);
-            return current.status() == Status.CHECKED_IN ? List.of(Status.IN_CONSULTATION) : List.of();
+            return current.status() == Status.CHECKED_IN && canAttend(current)
+                    ? List.of(Status.IN_CONSULTATION) : List.of();
         }
         if (current.status() != Status.BOOKED && current.status() != Status.CONFIRMED) return List.of();
         var choices = new ArrayList<Status>();
-        choices.add(Status.CHECKED_IN);
+        if ((current.status() == Status.CONFIRMED || current.type() == BookingType.WALK_IN)
+                && canAttend(current)) choices.add(Status.CHECKED_IN);
         if (current.status() == Status.BOOKED) choices.add(Status.CONFIRMED);
         choices.add(Status.CANCELLED);
-        if (!LocalDateTime.now().isBefore(current.end())) choices.add(Status.NO_SHOW);
+        if (current.status() == Status.CONFIRMED && !LocalDateTime.now().isBefore(current.end())) {
+            choices.add(Status.NO_SHOW);
+        }
         return List.copyOf(choices);
+    }
+
+    private boolean canAttend(Appointment appointment) {
+        return !appointment.start().toLocalDate().isAfter(LocalDate.now())
+                && room(appointment.roomId()).available()
+                && worksDuring(appointment.doctorId(), appointment.start(), appointment.end());
     }
 
     public void changeStatus(int id, Status next) throws IOException {
@@ -727,6 +746,9 @@ public final class ApplicationLogic {
         if (current.status() != Status.IN_CONSULTATION && current.status() != Status.COMPLETED) {
             throw new IllegalArgumentException("Select a consultation in progress or a completed appointment.");
         }
+        if (current.start().toLocalDate().isAfter(LocalDate.now())) {
+            throw new IllegalArgumentException("A future appointment cannot be treated or prescribed for.");
+        }
         Prescription prescription = newPrescription(appointmentId, items, instructions);
         commit(next -> next.prescriptions.add(new StoredPrescription(appointmentId, prescription)));
     }
@@ -743,6 +765,9 @@ public final class ApplicationLogic {
         requireAssignedDoctor(current);
         if (current.status() != Status.IN_CONSULTATION) {
             throw new IllegalArgumentException("Start the consultation before completing treatment.");
+        }
+        if (current.start().toLocalDate().isAfter(LocalDate.now())) {
+            throw new IllegalArgumentException("A future appointment cannot be completed.");
         }
         if (diagnosis.isBlank() || notes.isBlank()) {
             throw new IllegalArgumentException("Enter a diagnosis and treatment notes.");
@@ -893,8 +918,31 @@ public final class ApplicationLogic {
     }
 
     private boolean worksDuring(int doctorId, LocalDateTime start, LocalDateTime end) {
+        return worksDuring(data.slots, doctorId, start, end);
+    }
+
+    private List<Appointment> pendingAppointments() {
+        LocalDateTime now = LocalDateTime.now();
+        return data.appointments.stream().filter(ApplicationLogic::occupiesSlot)
+                .filter(item -> item.status() != Status.COMPLETED)
+                .filter(item -> item.end().isAfter(now) || item.status() == Status.CHECKED_IN
+                        || item.status() == Status.IN_CONSULTATION)
+                .toList();
+    }
+
+    private void checkAvailabilityChange(List<DoctorSlot> proposed) {
+        for (Appointment item : pendingAppointments()) {
+            if (worksDuring(item.doctorId(), item.start(), item.end())
+                    && !worksDuring(proposed, item.doctorId(), item.start(), item.end())) {
+                throw new IllegalArgumentException("Appointment #" + item.id()
+                        + " would lose doctor availability. Reschedule or cancel it before changing this slot.");
+            }
+        }
+    }
+
+    private static boolean worksDuring(List<DoctorSlot> slots, int doctorId, LocalDateTime start, LocalDateTime end) {
         var regularHours = new DoctorSchedule(doctorId, start.getDayOfWeek(), LocalTime.of(8, 0), LocalTime.of(18, 0));
-        List<DoctorSlot> dated = data.slots.stream().filter(slot -> slot.doctorId() == doctorId
+        List<DoctorSlot> dated = slots.stream().filter(slot -> slot.doctorId() == doctorId
                 && slot.date().equals(start.toLocalDate())).toList();
         if (dated.stream().anyMatch(slot -> !slot.available() && slot.start().isBefore(end.toLocalTime())
                 && slot.end().isAfter(start.toLocalTime()))) return false;

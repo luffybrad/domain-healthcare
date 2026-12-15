@@ -5,10 +5,13 @@ import java.io.ObjectInputFilter;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
 import java.io.Serializable;
+import java.nio.channels.FileChannel;
+import java.nio.channels.OverlappingFileLockException;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
@@ -19,6 +22,23 @@ public final class ObjectStore {
 
     public ObjectStore(Path directory) {
         file = directory.resolve("domaincare.obj").toAbsolutePath();
+    }
+
+    /** Hold the returned channel for the entire session. Closing it releases the lock. */
+    public FileChannel lockSession() throws IOException {
+        Files.createDirectories(file.getParent());
+        FileChannel channel = FileChannel.open(file.getParent().resolve("session.lock"),
+                StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+        try {
+            if (channel.tryLock() != null) return channel;
+        } catch (OverlappingFileLockException busy) {
+            // Another session in this JVM holds the same lock.
+        } catch (IOException | RuntimeException failure) {
+            channel.close();
+            throw failure;
+        }
+        channel.close();
+        throw new IOException("This data directory is already open in DomainCare. Close the other instance first.");
     }
 
     public <T extends Serializable> T read(Class<T> type, T initial) throws IOException {

@@ -30,6 +30,7 @@ class MaintenanceWorkflowTest {
         app.login("reception", password);
         app.savePatient(null, "Demo patient", date.minusYears(25), "", "");
         app.book(null, 1, 1, 1, date.atTime(9, 0), date.atTime(9, 30), BookingType.PHONE);
+        app.changeStatus(3001, Status.CONFIRMED);
         app.changeStatus(3001, Status.CHECKED_IN);
         app.login("doctor", password);
         app.changeStatus(3001, Status.IN_CONSULTATION);
@@ -50,7 +51,7 @@ class MaintenanceWorkflowTest {
         char[] password = "DomainCareDemo".toCharArray();
         var store = new ObjectStore(directory);
         var app = new ApplicationLogic(store);
-        LocalDate date = LocalDate.now().plusDays(1);
+        LocalDate date = LocalDate.now();
         app.login("admin", password);
         app.saveDoctor(null, "Dr. Demo", "Outpatients", "Respiratory medicine");
         int doctorId = app.doctors().get(3).id();
@@ -79,6 +80,7 @@ class MaintenanceWorkflowTest {
         app.login("reception", password);
         app.book(null, 1, doctorId, roomId, date.atTime(7, 0), date.atTime(7, 30),
                 BookingType.PHONE, "Demo consultation");
+        app.changeStatus(3001, Status.CONFIRMED);
         app.changeStatus(3001, Status.CHECKED_IN);
         assertEquals("Demo consultation", app.schedule(date, false).get(0).appointment().reason());
         assertThrows(IllegalArgumentException.class, () -> app.deletePatient(1));
@@ -109,5 +111,36 @@ class MaintenanceWorkflowTest {
         assertTrue(Files.isRegularFile(active.resolve("medicines.obj")));
         assertTrue(Files.isRegularFile(active.resolve("prescriptions.obj")));
         assertTrue(Files.isRegularFile(active.resolve("doctor-slots.obj")));
+    }
+
+    @Test
+    void availabilityChangesCannotStrandActiveBookings() throws IOException {
+        var store = new ObjectStore(directory);
+        var app = new ApplicationLogic(store);
+        var password = "DomainCareDemo".toCharArray();
+        var date = LocalDate.now().plusDays(1);
+        app.login("reception", password);
+        app.savePatient(null, "Demo patient", date.minusYears(25), "", "");
+        app.saveDoctorSlot(null, 1, date, LocalTime.of(7, 0), LocalTime.of(8, 0), true);
+        app.book(null, 1, 1, 1, date.atTime(7, 0), date.atTime(7, 30), BookingType.PHONE);
+        app.book(null, 1, 1, 1, date.atTime(10, 0), date.atTime(10, 30), BookingType.PHONE);
+        assertThrows(IllegalArgumentException.class, () -> app.deleteDoctorSlot(1));
+        assertThrows(IllegalArgumentException.class, () -> app.saveDoctorSlot(1, 1, date,
+                LocalTime.of(7, 30), LocalTime.of(8, 0), true));
+        assertThrows(IllegalArgumentException.class, () -> app.saveDoctorSlot(null, 1, date,
+                LocalTime.of(9, 0), LocalTime.of(11, 0), false));
+        app.login("admin", password);
+        assertThrows(IllegalArgumentException.class,
+                () -> app.saveRoom(1, "Room 101", TreatmentRoom.Status.MAINTENANCE, false));
+        assertTrue(app.rooms().get(0).available());
+        app.login("reception", password);
+        assertEquals(2, app.schedule(date, false).size());
+        assertEquals(LocalTime.of(7, 0), app.doctorSlots().get(0).start());
+        app.changeStatus(3001, Status.CANCELLED);
+        app.changeStatus(3002, Status.CANCELLED);
+        app.deleteDoctorSlot(1);
+        app.login("admin", password);
+        app.saveRoom(1, "Room 101", TreatmentRoom.Status.MAINTENANCE, false);
+        assertTrue(app.doctorSlots().isEmpty());
     }
 }

@@ -24,8 +24,11 @@ class ReceptionWorkflowTest {
         logic.savePatient(null, "Demo Patient", LocalDate.of(1988, 1, 1), "", "");
         logic.savePatient(null, "Second Patient", LocalDate.of(1989, 1, 1), "", "");
         logic.book(null, 1, 1, 1, date.atTime(9, 0), date.atTime(9, 30), BookingType.PHONE);
-        assertEquals(java.util.List.of(Status.CHECKED_IN, Status.CONFIRMED, Status.CANCELLED),
+        assertEquals(java.util.List.of(Status.CONFIRMED, Status.CANCELLED),
                 logic.availableStatusChanges(3001));
+        logic.changeStatus(3001, Status.CONFIRMED);
+        assertThrows(IllegalArgumentException.class, () -> logic.changeStatus(3001, Status.CHECKED_IN));
+        assertThrows(IllegalArgumentException.class, () -> logic.changeStatus(3001, Status.NO_SHOW));
         assertThrows(IllegalArgumentException.class, () -> logic.book(null, 2, 1, 2,
                 date.atTime(9, 15), date.atTime(9, 45), BookingType.PHONE));
         assertThrows(IllegalArgumentException.class, () -> logic.book(null, 2, 2, 1,
@@ -50,5 +53,20 @@ class ReceptionWorkflowTest {
         reopened.login("doctor", password);
         assertEquals(1, reopened.schedule(date, false).size());
         assertThrows(IllegalArgumentException.class, () -> reopened.patients(""));
+    }
+
+    @Test
+    void phoneBookingsRequireConfirmationWhileWalkInsCanCheckInDirectly() throws IOException {
+        var app = new ApplicationLogic(new ObjectStore(directory));
+        var day = LocalDate.now();
+        app.login("reception", "DomainCareDemo".toCharArray());
+        app.savePatient(null, "Demo patient", day.minusYears(30), "", "");
+        app.book(null, 1, 1, 1, day.atTime(9, 0), day.atTime(9, 30), BookingType.PHONE);
+        assertThrows(IllegalArgumentException.class, () -> app.changeStatus(3001, Status.CHECKED_IN));
+        app.changeStatus(3001, Status.CONFIRMED);
+        app.changeStatus(3001, Status.CHECKED_IN);
+        app.book(null, 1, 1, 1, day.atTime(10, 0), day.atTime(10, 30), BookingType.WALK_IN);
+        app.changeStatus(3002, Status.CHECKED_IN);
+        assertEquals(Status.CHECKED_IN, app.schedule(day, false).get(1).appointment().status());
     }
 }

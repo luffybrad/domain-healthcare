@@ -618,7 +618,7 @@ public final class MainFrame extends JFrame {
             bindSelection(table, addButton(actions, "Start consultation", () -> {
                 logic.changeStatus(view.selection().appointment().id(), Status.IN_CONSULTATION);
                 view.refresh();
-            }), () -> view.selection().appointment().status() == Status.CHECKED_IN);
+            }), () -> logic.availableStatusChanges(view.selection().appointment().id()).contains(Status.IN_CONSULTATION));
             bindSelection(table, addButton(actions, "Record treatment", () -> {
                 ScheduleEntry selected = view.selection();
                 if (selected.appointment().status() != Status.IN_CONSULTATION) {

@@ -62,6 +62,7 @@ class AdministratorWorkflowTest {
         app.book(null, 1, 1, 1, appointmentDate.atTime(9, 0), appointmentDate.atTime(9, 30), BookingType.PHONE);
         app.book(null, 1, 1, 1, appointmentDate.atTime(10, 0), appointmentDate.atTime(10, 30), BookingType.PHONE);
         app.book(null, 1, 1, 1, billingDate.atTime(9, 0), billingDate.atTime(9, 30), BookingType.PHONE);
+        app.changeStatus(3001, Status.CONFIRMED);
         app.changeStatus(3001, Status.NO_SHOW);
         app.changeStatus(3002, Status.CANCELLED);
         app.issueInvoice(3001, null, BigDecimal.ZERO, new BigDecimal("50"));

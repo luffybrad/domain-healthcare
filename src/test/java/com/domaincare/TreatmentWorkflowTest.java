@@ -27,6 +27,7 @@ class TreatmentWorkflowTest {
         for (int index = 0; index < 4; index++) {
             var start = date.atTime(9 + index, 0);
             app.book(null, 1, index == 3 ? 2 : 1, 1, start, start.plusMinutes(30), BookingType.PHONE);
+            app.changeStatus(3001 + index, Status.CONFIRMED);
             app.changeStatus(3001 + index, Status.CHECKED_IN);
         }
 

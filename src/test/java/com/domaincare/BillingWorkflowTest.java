@@ -29,6 +29,7 @@ class BillingWorkflowTest {
             var start = day.atTime(9 + index, 0);
             app.book(null, index == 3 ? 2 : 1, 1, 1, start, start.plusMinutes(30), BookingType.PHONE);
         }
+        for (int id : new int[]{3001, 3002, 3004, 3005}) app.changeStatus(id, Status.CONFIRMED);
         app.changeStatus(3001, Status.CHECKED_IN);
         app.changeStatus(3002, Status.NO_SHOW);
         app.changeStatus(3003, Status.CANCELLED);
